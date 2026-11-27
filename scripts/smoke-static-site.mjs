@@ -98,6 +98,10 @@ async function stubMitra(page, { failTranslate = false } = {}) {
   await page.route(`${PROXY_ORIGIN}/**`, async route => {
     const url = route.request().url();
 
+    if (url.endsWith('/health')) {
+      await route.fulfill({ json: { deepseek: false } });
+      return;
+    }
     if (url.includes('/mitra/translate')) {
       if (failTranslate) {
         await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
@@ -211,6 +215,8 @@ async function runSmokeCheck() {
     await page.locator('#multi-witness-toggle').uncheck();
     await page.locator('#source-lang').selectOption('auto');
 
+    await page.locator('#source-text').fill('乙段新原文');
+    await page.locator('#target-lang').selectOption('fr');
     const download = page.waitForEvent('download');
     await page.locator('#download-btn').click();
     const downloadedFile = await download;
@@ -224,6 +230,13 @@ async function runSmokeCheck() {
       }
     }
 
+    if (/乙段新原文|严格直译/.test(downloadedText)) throw new Error('Export used edited form values');
+    await page.locator('#term-lookup summary').click();
+    await page.locator('#term-lookup input').fill('薩婆若');
+    await page.locator('#term-lookup button[type=submit]').click();
+    await page.waitForFunction(() => /sarvajña/.test(document.querySelector('#term-lookup output').textContent));
+    await page.locator('#term-lookup summary').click();
+    await page.locator('#target-lang').selectOption('en');
     await page.locator('#clear-input').click();
     const sourceText = await page.locator('#source-text').inputValue();
     const charCount = (await page.locator('.char-count').textContent() || '').trim();
@@ -246,6 +259,24 @@ async function runSmokeCheck() {
     const fallbackMeta = (await page.locator('#result-meta').textContent() || '').trim();
     if (!/内置/.test(fallbackMeta)) {
       throw new Error(`Expected the fallback meta line to name the built-in mode, received: ${fallbackMeta}`);
+    }
+
+    await page.route(`${PROXY_ORIGIN}/translate`, route => route.fulfill({
+      json: { translation: '部分译文', finish_reason: 'length' }
+    }));
+    await page.locator('#source-lang').selectOption('en');
+    await page.locator('#target-lang').selectOption('zh');
+    await page.locator('#source-text').fill('Test passage');
+    if (!(await page.locator('#api-status-text').textContent()).includes('请先配置密钥')) {
+      throw new Error('The MITRA-only proxy was presented as a configured DeepSeek service');
+    }
+    await page.locator('#translate-btn').click();
+    await page.waitForFunction(() => document.querySelector('#result-meta').textContent.includes('译文未完成'));
+    const partialDownload = page.waitForEvent('download');
+    await page.locator('#download-btn').click();
+    const partial = await readFile(await (await partialDownload).path(), 'utf8');
+    if (!partial.includes('状态: 译文未完成') || !partial.includes('部分译文')) {
+      throw new Error('Export did not identify the partial translation');
     }
 
     if (pageErrors.length > 0) {

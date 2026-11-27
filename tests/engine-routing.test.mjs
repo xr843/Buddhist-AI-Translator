@@ -379,5 +379,55 @@ test('hasDeepSeekCredentials reflects key and proxy configuration', () => {
     assert.equal(hasDeepSeekCredentials(), true);
     API_CONFIG.apiKey = '';
     API_CONFIG.proxyURL = 'https://example.workers.dev';
-    assert.equal(hasDeepSeekCredentials(), true);
+    assert.equal(hasDeepSeekCredentials(), false);
+});
+
+test('changing the primary witness changes the request and switching back reuses it', async () => {
+    const calls = stubFetch((url, body) => mitraResponse(body.focus));
+    const request = { witnesses: { 'zh-classical': '如是我聞', sa: 'evaṃ mayā śrutam' }, sourceLang: 'zh-classical', targetLang: 'en' };
+    assert.equal((await translateText(request)).text, 'chinese');
+    assert.equal((await translateText({ ...request, focusLang: 'sa' })).text, 'sanskrit');
+    assert.equal((await translateText(request)).fromCache, true);
+    assert.equal(calls.length, 2);
+});
+
+for (const proxy of [false, true]) {
+    test(`DeepSeek flags truncated text and retries it (proxy=${proxy})`, async () => {
+        API_CONFIG.apiKey = proxy ? '' : 'sk-test';
+        let reason = 'length';
+        const calls = stubFetch(() => Response.json(proxy
+            ? { translation: 'some text', finish_reason: reason }
+            : { choices: [{ message: { content: 'some text' }, finish_reason: reason }] }));
+        const request = { witnesses: { en: 'some English' }, sourceLang: 'en', targetLang: 'zh' };
+        assert.equal((await translateText(request)).incomplete, true);
+        assert.equal(translationCache.size, 0);
+        reason = 'stop';
+        assert.equal((await translateText(request)).text, 'some text');
+        assert.equal((await translateText(request)).fromCache, true);
+        assert.equal(calls.length, 2);
+    });
+}
+
+test('long single witnesses keep paragraph order and reuse complete chunks on retry', async () => {
+    const lines = ['A'.repeat(500), 'B'.repeat(500), 'C'.repeat(500)];
+    const request = { witnesses: { en: lines.join('\n') }, sourceLang: 'en', targetLang: 'zh' };
+    let truncateSecond = true;
+    const calls = stubFetch((url, body) => {
+        const letter = body.text[0];
+        return Response.json({ translation: letter, finish_reason: letter === 'B' && truncateSecond ? 'length' : 'stop' });
+    });
+    assert.equal((await translateText(request)).text, 'A\n\nB');
+    truncateSecond = false;
+    assert.equal((await translateText(request)).text, 'A\n\nB\n\nC');
+    assert.deepEqual(calls.map(({ body }) => body.text), [lines[0], lines[1], lines[1], lines[2]]);
+});
+
+test('enabling lexicon context after a plain MITRA translation issues a new request', async () => {
+    const calls = stubFetch(() => mitraResponse('translated'));
+    const request = { witnesses: { 'zh-classical': '菩薩' }, sourceLang: 'zh-classical', targetLang: 'en' };
+    await translateText(request);
+    await translateText({ ...request, useLexicon: true });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].body.context, '');
+    assert.match(calls[1].body.context, /bodhisattva/);
 });

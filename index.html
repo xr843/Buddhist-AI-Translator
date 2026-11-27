@@ -262,7 +262,7 @@
                         <div class="witness-focus">
                             <label for="focus-select">侧重写本</label>
                             <select id="focus-select" class="lang-select">
-                                <option value="">等量齐观</option>
+                                <option value="">以主输入写本为主</option>
                                 <option value="sa">以梵本为主</option>
                                 <option value="pi">以巴利本为主</option>
                                 <option value="zh-classical">以汉本为主</option>
@@ -322,6 +322,16 @@
                                 <div class="placeholder">翻译结果将显示在这里...</div>
                             </div>
                             <div class="result-meta" id="result-meta" hidden></div>
+                            <details id="term-lookup">
+                                <summary>查佛典术语</summary>
+                                <form>
+                                    <label>汉语词形 <input name="term" placeholder="例如：薩婆若"></label>
+                                    <button type="submit">查询</button>
+                                </form>
+                                <div class="term-suggestions"></div>
+                                <output aria-live="polite"></output>
+                                <small>候选按平行语料出现次数排列。经号对应整个词条，译义需结合原段核对。</small>
+                            </details>
                         </div>
                     </div>
                 </div>

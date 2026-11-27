@@ -1,4 +1,5 @@
-import { API_CONFIG, languageMap, storeApiKey, storeProxyURL, isValidProxyURL, hasProxyURL } from './config.js';
+import { initializeTermLookup } from './term-lookup.js';
+import { API_CONFIG, languageMap, storeApiKey, storeProxyURL, isValidProxyURL, hasProxyURL, getProxyURL } from './config.js';
 import { escapeHtml, limitTextLength, validateInput, showMessage } from './utils.js';
 import {
     ENGINES,
@@ -19,6 +20,11 @@ let sourceTextArea, targetSelect, sourceSelect, translateBtn, resultDiv, charCou
 let sourceLabelSpan, targetLabelSpan;
 let engineSelect, styleGrid, styleSummary, multiWitnessToggle, witnessGrid, focusSelect;
 let resultMeta, autofillBtn, autofillStatus;
+
+let displayedResult = null;
+let resetTermLookup;
+let translationGeneration = 0;
+let proxyCapability = { deepseek: null };
 
 let currentStyle = defaultStyle();
 
@@ -57,11 +63,13 @@ export function initializeUI() {
         updateSpeakerButton
     );
 
+    resetTermLookup = initializeTermLookup(() => displayedResult);
     renderStyleControls();
     bindEvents();
     updateLanguageLabels();
     updateCharCount();
     checkApiKeyStatus();
+    refreshProxyCapability();
     updateWitnessVisibility();
     updateEngineHint();
 }
@@ -238,7 +246,28 @@ function updateEngineHint() {
         hint.textContent = 'MITRA 需先部署 Worker 中转';
         return;
     }
-    hint.textContent = hasDeepSeekCredentials() ? 'DeepSeek · 已配置' : 'DeepSeek · 待配置密钥';
+    if (hasDeepSeekCredentials()) hint.textContent = 'DeepSeek · 使用个人密钥';
+    else if (proxyCapability.deepseek === true) hint.textContent = 'DeepSeek · 使用服务端密钥';
+    else if (proxyCapability.deepseek === false || !hasProxyURL()) hint.textContent = 'DeepSeek · 请先配置密钥';
+    else hint.textContent = 'DeepSeek · 中转密钥状态未知，可配置个人密钥';
+}
+
+async function refreshProxyCapability() {
+    const url = getProxyURL();
+    const state = { deepseek: null };
+    proxyCapability = state;
+    updateEngineHint();
+    if (!url || hasDeepSeekCredentials()) return;
+    try {
+        const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) });
+        if (response.ok) {
+            const data = await response.json();
+            if (typeof data.deepseek === 'boolean') state.deepseek = data.deepseek;
+        }
+    } catch {
+        // Older or unreachable Workers can still be tried by the user.
+    }
+    if (state === proxyCapability) updateEngineHint();
 }
 
 // --- 翻译 ---
@@ -276,25 +305,29 @@ async function handleTranslate() {
     try {
         translateBtn.innerHTML = '<svg class="icon icon-spin" aria-hidden="true"><use href="#i-spinner"></use></svg> 翻译中...';
 
+        const request = {
+            witnesses: collectWitnesses(sourceText), sourceLang, targetLang,
+            style: { ...currentStyle },
+            focusLang: multiWitnessEnabled() ? (focusSelect?.value || '') : '',
+            preference: enginePreference()
+        };
+        const generation = translationGeneration;
+        let outcome;
         try {
-            const outcome = await translateText({
-                witnesses: collectWitnesses(sourceText),
-                sourceLang,
-                targetLang,
-                style: currentStyle,
-                focusLang: multiWitnessEnabled() ? (focusSelect?.value || '') : '',
-                preference: enginePreference()
-            });
-            resultDiv.innerHTML = `<div class="translation-text">${escapeHtml(outcome.text)}</div>`;
-            showResultMeta(outcome);
-            if (outcome.fromCache) showMessage('使用缓存结果，响应更快！', 'success');
+            outcome = await translateText(request);
         } catch (apiError) {
+            if (generation !== translationGeneration) return;
             console.warn('API翻译失败，使用内置翻译:', apiError.message);
-            const result = translateWithBuiltIn(sourceText, sourceLang, targetLang);
-            resultDiv.innerHTML = `<div class="translation-text">${escapeHtml(result)}</div>`;
-            showResultMeta({ engine: ENGINES.BUILTIN, fromCache: false, lexiconTerms: 0 });
+            const text = translateWithBuiltIn(sourceText, sourceLang, targetLang);
+            outcome = { text, engine: ENGINES.BUILTIN, fromCache: false, lexiconTerms: 0 };
             showMessage(describeTranslationError(apiError), 'warning');
         }
+        if (generation !== translationGeneration) return;
+        displayedResult = { ...request, ...outcome, sourceText };
+        resultDiv.innerHTML = `<div class="translation-text">${escapeHtml(outcome.text)}</div>`;
+        showResultMeta(outcome);
+        resetTermLookup();
+        if (outcome.fromCache) showMessage('使用缓存结果，响应更快！', 'success');
     } catch (error) {
         console.error('翻译错误:', error);
         resultDiv.innerHTML = '<div class="error">翻译失败，请稍后重试</div>';
@@ -309,6 +342,7 @@ function showResultMeta(outcome) {
     if (!resultMeta) return;
 
     const parts = [ENGINE_LABELS[outcome.engine] || outcome.engine];
+    if (outcome.incomplete) parts.push('译文未完成，已达到输出上限，请缩短原文重试');
     if (outcome.fromCache) parts.push('缓存命中');
     if (outcome.lexiconTerms > 0) parts.push(`已注入 ${outcome.lexiconTerms} 条实证术语`);
 
@@ -390,6 +424,9 @@ function updateLanguageLabels() {
 }
 
 function clearInput() {
+    translationGeneration++;
+    displayedResult = null;
+    resetTermLookup();
     sourceTextArea.value = '';
     resultDiv.innerHTML = '<div class="placeholder">翻译结果将显示在这里...</div>';
     if (resultMeta) resultMeta.hidden = true;
@@ -411,26 +448,28 @@ function copyResult() {
 }
 
 function downloadResult() {
-    const translationText = resultDiv.querySelector('.translation-text');
-    if (!translationText) {
+    if (!displayedResult) {
         showMessage('没有可下载的翻译结果', 'warning');
         return;
     }
-
+    const { sourceLang, targetLang, engine, style, witnesses, sourceText, text, incomplete, focus } = displayedResult;
+    const focusLabel = { chinese: '汉本', sanskrit: '梵本', tibetan: '藏本', pali: '巴利本', equal: '等量' }[focus]
+        || languageMap[focus] || '主输入写本';
+    const references = Object.entries(witnesses).filter(([lang]) => lang !== sourceLang);
     const dateStamp = new Date().toISOString().slice(0, 10);
     const exportText = [
         '慧译通 Buddhist AI Translator',
         `导出日期: ${dateStamp}`,
-        `源语言: ${languageMap[sourceSelect.value] || sourceSelect.value}`,
-        `目标语言: ${languageMap[targetSelect.value] || targetSelect.value}`,
-        `翻译引擎: ${resultMeta && !resultMeta.hidden ? resultMeta.textContent : '未知'}`,
-        `译风: ${describeStyle(currentStyle)}`,
-        '',
-        '原文:',
-        sourceTextArea.value.trim(),
-        '',
-        '译文:',
-        translationText.textContent.trim()
+        `源语言: ${languageMap[sourceLang]}`,
+        `目标语言: ${languageMap[targetLang]}`,
+        `翻译引擎: ${ENGINE_LABELS[engine]}`,
+        `译风: ${describeStyle(style)}`,
+        ...(incomplete ? ['状态: 译文未完成（达到输出上限）'] : []),
+        ...(references.length && engine !== ENGINES.BUILTIN ? [
+            `侧重写本: ${focusLabel}`,
+            ...references.map(([lang, value]) => `参考写本（${languageMap[lang]}）:\n${value}`)
+        ] : []),
+        '', '原文:', sourceText, '', '译文:', text
     ].join('\n');
     const blob = new Blob([exportText], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -555,7 +594,8 @@ function saveApiKey() {
     }
 
     const proxyPersisted = storeProxyURL(proxyURL);
-    const keyPersisted = apiKey ? storeApiKey(apiKey) : true;
+    const keyPersisted = storeApiKey(apiKey);
+    refreshProxyCapability();
     const persisted = proxyPersisted && keyPersisted;
 
     statusDiv.className = 'api-status success';
@@ -581,9 +621,9 @@ function checkApiKeyStatus() {
     if (useProxy || API_CONFIG.apiKey) {
         apiConfigBtn.classList.add('configured');
         apiConfigBtn.innerHTML = useProxy
-            ? '<svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><span>代理已连接</span>'
+            ? '<svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><span>已设中转</span>'
             : '<svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>API已配置</span>';
-        apiConfigBtn.title = useProxy ? '通过安全代理连接' : 'API已配置，点击修改';
+        apiConfigBtn.title = useProxy ? '已设置 Worker 中转地址' : 'API已配置，点击修改';
     } else {
         apiConfigBtn.classList.remove('configured');
         apiConfigBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg><span>配置API</span>';

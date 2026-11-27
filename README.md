@@ -35,7 +35,7 @@
 | **实证术语索引** | 8,610 条汉语术语 → 梵文原语／藏译，带出现次数与大正藏经号（数据资产，**默认不参与翻译**，见下） |
 | **18 种语言** | 梵文、巴利文、藏文、文言文、现代中文、英文等 |
 | **语音功能** | 语音输入 + 多语言朗读，支持分段高亮 |
-| **结果导出** | 一键下载译文、原文、引擎与译风信息为 `.txt` 文件 |
+| **结果导出** | 按提交时的原文、写本、底本和译风下载译文；达到输出上限会在页面和文件中标记。格式为 `.txt` 文件 |
 | **静态部署** | 纯前端 ES 模块，可用任意静态服务器运行 |
 
 ### 两个引擎的分工
@@ -130,6 +130,8 @@ Speech:        Web Speech API
 - **中观学派**: 中道、空性、缘起、二谛...
 - **净土/禅宗**: 阿弥陀佛、念佛、顿悟、明心见性...
 
+在结果区展开「查佛典术语」，可直接查询繁体汉语词形，也可点击本次写本里命中的词。每个候选附出现次数，经号归属于整个词条。现代汉译的校读样例见 [评测表](eval/modern-chinese-review.md)。
+
 **实证对照层** `src/data/lexicon.json`（8,610 条，**默认不加载、不参与翻译**，见下方说明）:
 从 [dharmamitra-lexicon](https://github.com/dharmamitra/dharmamitra-lexicon)（CC BY 4.0）
 挖掘的汉语术语 → 梵文原语／藏译，每条带出现次数与大正藏经号。例如
@@ -185,7 +187,7 @@ default — **no API key required**.
 | **Attested term index** | 8,610 Chinese terms mapped to their Sanskrit originals and Tibetan renderings, with occurrence counts and Taishō numbers. A data asset — **not fed into translation by default**; see below |
 | **18 Languages** | Sanskrit, Pali, Tibetan, Classical Chinese, Modern Chinese, English, etc. |
 | **Voice Support** | Speech input + multi-language text-to-speech with segment highlighting |
-| **Result Export** | Download source, translation, engine and style metadata as a `.txt` file |
+| **Result Export** | Download the submitted source, witnesses, focus, style, engine and translation (including truncation status) as a `.txt` file |
 | **Static Deployment** | Frontend ES modules that run from any static server |
 
 ### Supported Languages

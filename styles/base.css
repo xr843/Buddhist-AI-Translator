@@ -456,3 +456,8 @@ textarea:focus-visible {
         outline-width: 3px;
     }
 }
+
+#term-lookup { margin-top: 1rem; }
+#term-lookup summary, #term-lookup button { cursor: pointer; }
+#term-lookup form, .term-suggestions { display: flex; gap: .5rem; flex-wrap: wrap; margin: .5rem 0; }
+#term-lookup output { display: block; white-space: pre-line; }
