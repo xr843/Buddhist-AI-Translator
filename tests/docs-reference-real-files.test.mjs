@@ -25,7 +25,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, access, readdir } from 'node:fs/promises';
 
-const DOCS = ['CLAUDE.md', 'NOTICE.md', 'README.md', 'docs/lexicon.md', 'eval/README.md'];
+const DOCS = ['CLAUDE.md', 'NOTICE.md', 'README.md', 'README_zh.md', 'docs/lexicon.md', 'eval/README.md'];
 
 /** 带斜杠，或带这些扩展名，才当成仓库内路径。 */
 const PATH_SHAPE = /^(?:[\w.@-]+\/)+[\w.@-]+$|^[\w.@-]+\.(?:mjs|js|json|md|css|html|toml|yml|yaml)$/;
